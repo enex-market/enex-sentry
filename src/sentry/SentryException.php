@@ -1,4 +1,6 @@
-<?php 
+
+<?php
+
 namespace enex\sentry;
 
 use Bitrix\Main\Config\Configuration;
@@ -44,10 +46,13 @@ class SentryException extends FileExceptionHandlerLog
      * @param int $logType
      * @return bool
      */
-    protected function shouldLogError(int $logType): bool
+    protected function shouldLogError($logType): bool
     {
-        // По умолчанию ничего не фильтруем, можно расширить $logType == ExceptionHandlerLog::LOW_PRIORITY_ERROR;
-        return true;
+        if ($logType === null) {
+            return true;
+        }
+        // По умолчанию фильтруем только LOW_PRIORITY_ERROR, можно расширить
+        return $logType !== ExceptionHandlerLog::LOW_PRIORITY_ERROR;
     }
 
     /**
