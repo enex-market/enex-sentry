@@ -9,7 +9,7 @@
 - Composer
 - PHP >= 8.0
 - Bitrix Framework
-- Sentry SDK >= 4.5.0
+- Sentry SDK `^4.5`
 
 ## Установка
 
@@ -19,12 +19,29 @@ composer require enex/sentry
 
 ## Настройка
 
-### Подключение composer autoload
+### Подключение Composer и загрузка `.env`
 
-В файле `init.php` подключите autoload Composer, если это ещё не сделано:
+Подключите Composer и загрузите `.env` до создания обработчика ошибок Bitrix. Используйте существующий ранний bootstrap приложения. Если такой точки входа нет, создайте файл `local/php_interface/sentry_bootstrap.php` и укажите его в `required_file`, как в примере ниже.
 
 ```php
-require_once($_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php');
+<?php
+
+$root = dirname(__DIR__, 2);
+require_once $root . '/vendor/autoload.php';
+
+if (is_file($root . '/.env')) {
+    try {
+        if (method_exists(\Dotenv\Dotenv::class, 'createImmutable')) {
+            \Dotenv\Dotenv::createImmutable($root)->load(); // 4.x и 5.x
+        } elseif (method_exists(\Dotenv\Dotenv::class, 'create')) {
+            \Dotenv\Dotenv::create($root)->load(); // 3.x
+        } else {
+            (new \Dotenv\Dotenv($root))->load(); // 2.x
+        }
+    } catch (\Throwable) {
+        error_log('Failed to load .env for Bitrix Sentry');
+    }
+}
 ```
 
 ### Переменные окружения
@@ -33,27 +50,12 @@ require_once($_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php');
 
 | Переменная                | Описание                                                                                 | Пример значения                |
 |---------------------------|----------------------------------------------------------------------------------------|-------------------------------|
-| `APP_ENV`                 | Окружение приложения. Если `local`, ошибки не отправляются в Sentry.                    | `production`, `local`         |
-| `SENTRY_DSN`              | DSN (Data Source Name) для подключения к вашему проекту Sentry.                         | `https://<key>@sentry.io/<id>`|
-| `SENTRY_ATTACHSTACKTRACE` | Включать ли stacktrace для ошибок (bool, строка или число).                             | `true`, `false`, `1`, `0`     |
-| `SENTRY_SEND_DEFAULT_PII` | Отправлять ли персональные данные пользователя (bool, строка или число).                | `true`, `false`, `1`, `0`     |
+| `APP_ENV`                 | Окружение приложения. В режиме `local` и при пустом значении обработчик пишет только в файл Bitrix. | `production`, `local` |
+| `SENTRY_DSN`              | DSN проекта Sentry. При пустом значении обработчик пишет только в файл Bitrix.            | `https://<key>@sentry.io/<id>` |
+| `SENTRY_ATTACHSTACKTRACE` | Значение параметра SDK `attach_stacktrace`. По умолчанию `true`.                          | `true`, `false`, `1`, `0` |
+| `SENTRY_SEND_DEFAULT_PII` | Включает сбор персональных данных SDK и добавляет ID, email и логин авторизованного пользователя Bitrix к событию. По умолчанию `false`. | `true`, `false`, `1`, `0` |
 
-> Все переменные можно определить в файле `.env` в корне проекта.
-
-### Загрузка переменных из .env
-
-Пакет использует `vlucas/phpdotenv` для загрузки переменных окружения. В `init.php` добавьте:
-
-```php
-if (class_exists('Dotenv\\Dotenv')) {
-    $env = Dotenv\Dotenv::createImmutable($_SERVER['DOCUMENT_ROOT']);
-    try {
-        $env->load();
-    } catch (Exception $e) {}
-}
-```
-
-Для старых версий dotenv используйте `create()` вместо `createImmutable()`.
+Обработчик читает значения из `$_ENV`, затем из окружения процесса. Некорректные значения булевых параметров заменяются значениями по умолчанию.
 
 ### Настройка Bitrix
 
@@ -69,7 +71,7 @@ if (class_exists('Dotenv\\Dotenv')) {
 'exception_handling' => [
     'value' => [
         'debug' => false,
-        'handled_errors_types' => 4437, // битовая маска типов ошибок
+        'handled_errors_types' => 4437, // пример маски Bitrix
         'exception_errors_types' => 4437,
         'ignore_silence' => true,
         'assertion_throws_exception' => true,
@@ -79,6 +81,7 @@ if (class_exists('Dotenv\\Dotenv')) {
                 'file' => 'bitrix/modules/error.log',
             ],
             'class_name' => '\\enex\\sentry\\SentryException',
+            'required_file' => 'php_interface/sentry_bootstrap.php',
         ],
     ],
     'readonly' => false,
@@ -87,10 +90,9 @@ if (class_exists('Dotenv\\Dotenv')) {
 
 ### Использование и особенности
 
-- Класс `SentryException` наследует Bitrix\Main\Diag\FileExceptionHandlerLog и полностью совместим с Bitrix.
-- Ошибки фильтруются через метод `shouldLogError($logType)`. По умолчанию игнорируются только LOW_PRIORITY_ERROR, но логику можно изменить.
-- Для отправки ошибок в Sentry используется SDK >= 4.5.0
-- Битовая маска ошибок по умолчанию (4437) включает основные типы ошибок PHP:
+- Класс `SentryException` наследует `Bitrix\Main\Diag\FileExceptionHandlerLog`. Запись в файл выполняется первой и доступна при сбое SDK.
+- Обработчик принимает все типы, переданные Bitrix, включая `LOW_PRIORITY_ERROR`. Переопределение `shouldLogError(int $logType)` позволяет исключить выбранные типы из обоих каналов.
+- Для параметра Sentry `error_types` обработчик берёт `handled_errors_types` из настроек Bitrix. Если настройка отсутствует, используется маска `7159`, которая включает следующие типы ошибок PHP.
 
 ```
 E_ERROR             = 1
@@ -111,25 +113,19 @@ E_RECOVERABLE_ERROR = 4096
 ```php
 protected function shouldLogError(int $logType): bool
 {
-    // Например, логировать только ошибки кроме LOW_PRIORITY и NOTICE
-    return !in_array($logType, [ExceptionHandlerLog::LOW_PRIORITY_ERROR, E_NOTICE], true);
+    return $logType !== \Bitrix\Main\Diag\ExceptionHandlerLog::LOW_PRIORITY_ERROR;
 }
 ```
 
-### Дополнительные параметры Sentry
+## Тесты
 
-В методе инициализации Sentry можно использовать хуки:
-
-```php
-'before_send_check_in' => function (\Sentry\Event $event) {
-    // Изменить check-in или вернуть null
-    return $event;
-},
-'before_send_metrics' => function (\Sentry\Event $event) {
-    // Изменить метрики или вернуть null
-    return $event;
-},
+```bash
+php tests/SentryExceptionTest.php
 ```
+
+Для запуска нужен PHP 8.0 или новее. Тесты подменяют Bitrix и Sentry SDK, поэтому запускаются без Composer, установленного Bitrix и подключения к Sentry.
+
+GitHub Actions проверяет синтаксис PHP-файлов и запускает тесты на PHP 8.0–8.5 при push и pull request.
 
 ## Лицензия
 
