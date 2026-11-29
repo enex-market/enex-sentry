@@ -9,13 +9,36 @@
 - Composer
 - PHP >= 8.0
 - Bitrix Framework
-- Sentry SDK `^4.5`
+- Sentry SDK `^4.17.1`
 
 ## Установка
 
 ```bash
 composer require enex/sentry
 ```
+
+### Обновление Sentry SDK для PHP 8.5
+
+В старых версиях SDK отправка события может сопровождаться предупреждением
+`Function curl_close() is deprecated since 8.5` из `Sentry/HttpClient/HttpClient.php`.
+В [Sentry SDK 4.17.1](https://github.com/getsentry/sentry-php/releases/tag/4.17.1)
+вызов `curl_close()` оставлен только для PHP ниже 8.0. Модуль требует SDK не ниже этой версии.
+
+В корне приложения Bitrix, где находятся `composer.json` и `composer.lock`, проверьте и обновите SDK:
+
+```bash
+composer show sentry/sentry
+composer update sentry/sentry --with-dependencies
+composer show sentry/sentry
+```
+
+Убедитесь, что установлена версия 4.17.1 или новее в ветке 4.x. Если обновление
+заблокировано ограничениями других пакетов, выполните `composer why-not sentry/sentry 4.17.1`.
+При развёртывании через `composer install` сначала обновите и сохраните `composer.lock`
+в проекте приложения, затем разверните его вместе с зависимостями.
+
+Это предупреждение возникает при отправке другого исключения. После обновления
+проверьте исходную ошибку агента в файловом логе Bitrix или в Sentry.
 
 ## Настройка
 
