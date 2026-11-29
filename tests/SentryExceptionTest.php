@@ -13,7 +13,7 @@ require __DIR__ . '/../src/sentry/SentryException.php';
 
 function resetTestState(): void
 {
-    foreach (['APP_ENV', 'SENTRY_DSN', 'SENTRY_ATTACHSTACKTRACE', 'SENTRY_SEND_DEFAULT_PII'] as $name) {
+    foreach (['APP_ENV', 'SENTRY_ENVIRONMENT', 'SENTRY_DSN', 'SENTRY_ATTACHSTACKTRACE', 'SENTRY_SEND_DEFAULT_PII'] as $name) {
         unset($_ENV[$name]);
         putenv($name);
     }
@@ -67,7 +67,13 @@ $tests = [
         ], Calls::$entries, 'Both channels should receive the original exception');
     },
     'Disabled configurations only use the Bitrix log' => static function (): void {
-        foreach ([['APP_ENV', 'local'], ['APP_ENV', ''], ['SENTRY_DSN', '']] as [$name, $value]) {
+        foreach ([
+            ['APP_ENV', 'local'],
+            ['APP_ENV', ''],
+            ['SENTRY_ENVIRONMENT', 'local'],
+            ['SENTRY_ENVIRONMENT', ''],
+            ['SENTRY_DSN', ''],
+        ] as [$name, $value]) {
             resetTestState();
             $_ENV[$name] = $value;
             \Sentry\init(['dsn' => 'https://external@sentry.example.com/2']);
@@ -79,6 +85,23 @@ $tests = [
 
             expectCalls(['bitrix.initialize', 'bitrix.write']);
         }
+    },
+    'Sentry environment takes precedence over the application environment' => static function (): void {
+        $_ENV['APP_ENV'] = 'local';
+        putenv('SENTRY_ENVIRONMENT=staging');
+
+        (new SentryException())->initialize([]);
+
+        expectCalls(['bitrix.initialize', 'sentry.init']);
+        expectSame('staging', Calls::$entries[1][1]['environment'], 'Sentry environment should override APP_ENV');
+
+        Calls::$entries = [];
+        $_ENV['SENTRY_ENVIRONMENT'] = 'production';
+
+        (new SentryException())->initialize([]);
+
+        expectCalls(['bitrix.initialize', 'sentry.init']);
+        expectSame('production', Calls::$entries[1][1]['environment'], '$_ENV should take precedence over getenv()');
     },
     'SDK initialization failure leaves Bitrix logging active' => static function (): void {
         $handler = new SentryException();

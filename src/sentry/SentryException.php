@@ -120,7 +120,11 @@ class SentryException extends FileExceptionHandlerLog
      */
     protected function initSentry(): void
     {
-        $environment = $_ENV['APP_ENV'] ?? getenv('APP_ENV');
+        $environment = $_ENV['SENTRY_ENVIRONMENT'] ?? getenv('SENTRY_ENVIRONMENT');
+        if ($environment === false) {
+            $environment = $_ENV['APP_ENV'] ?? getenv('APP_ENV');
+        }
+
         $dsn = $_ENV['SENTRY_DSN'] ?? getenv('SENTRY_DSN');
 
         if (!$environment || !$dsn || $environment === 'local' || !function_exists('Sentry\init')) {
